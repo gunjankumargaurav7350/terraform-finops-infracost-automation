@@ -1,0 +1,38 @@
+name: Terraform FinOps (Infracost)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  finops_gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.7'
+      - name: Validate Terraform & Budget Guardrails
+        run: |
+          terraform -chdir=terraform fmt -check
+          terraform -chdir=terraform init -backend=false
+          terraform -chdir=terraform validate
+          node tests/test-budget.js
+          node scripts/check-budget.js tests/sample-infracost.json 500 100
+      - name: Run Infracost Breakdown (when API key secret is set)
+        if: ${{ secrets.INFRACOST_API_KEY != '' }}
+        uses: infracost/actions/setup@v3
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }}
+      - if: ${{ secrets.INFRACOST_API_KEY != '' }}
+        run: |
+          infracost breakdown --config-file infracost.yml --format json --out-file infracost.json
+          node scripts/check-budget.js infracost.json 500 100
