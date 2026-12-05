@@ -1,47 +1,29 @@
-# Low-Level Design (LLD) — Terraform FinOps with Infracost Automation
+# Low-Level Design — Terraform FinOps with Infracost
 
-## 1. Component & File Inventory
-| File / Module | Responsibility & Implementation Details |
-| :--- | :--- |
-| `infracost.yml` & `infracost-usage.yml` | Defines `azure-finops-dev` and `azure-finops-prod` projects with storage GB, read/write ops, and Log Analytics ingestion assumptions. |
-| `terraform/main.tf` | Deploys Resource Group, App Service Plan (`B1`/`P1v3`), hardened Storage Account (`LRS`/`GRS`), and Log Analytics Workspace with FinOps `CostCenter` tags. |
-| `scripts/check-budget.js` | Exports `evaluateBudget(data, maxMonthlyUsd, maxDiffUsd)` and exits non-zero if monthly cap or PR delta threshold is exceeded. |
-| `tests/test-budget.js` & `tests/sample-infracost.json` | Verifies both passing (`$142.50`) and failing (`$750.00` / `+$120.00`) budget scenarios. |
+## Azure Stack (`terraform/main.tf`)
+- `azurerm_resource_group.finops` — tagged with `Environment`, `CostCenter = "FINOPS-101"`, `ManagedBy = "Terraform"`.
+- `azurerm_service_plan.app` — Linux plan parameterized via `var.app_service_sku` (`B1` in dev, `P1v3` in prod).
+- `azurerm_storage_account.app` — parameterized via `var.storage_replication` (`LRS` in dev, `GRS` in prod), TLS 1.2, private access, shared keys disabled.
+- `azurerm_log_analytics_workspace.monitoring` — `PerGB2018`, 30-day retention.
 
-## 2. Detailed Execution Sequence (LLD)
+## Budget Guardrail (`scripts/check-budget.js`)
+- **Inputs:** `<infracost.json>`, `[maxMonthlyUsd=500]`, `[maxDiffUsd=100]`.
+- **Logic:** `evaluateBudget(data, maxMonthlyUsd, maxDiffUsd)` checks `totalMonthlyCost <= maxMonthlyUsd` and `diffTotalMonthlyCost <= maxDiffUsd`. Exits `1` with itemized failure reasons if either threshold is breached.
+
 ```mermaid
 sequenceDiagram
     autonumber
     participant PR as Pull Request
-    participant CI as GitHub Actions
-    participant TF as Terraform CLI
+    participant CI as infracost.yml Workflow
+    participant UT as test-budget.js
     participant IC as Infracost CLI
-    participant JS as scripts/check-budget.js
-    PR->>CI: Trigger finops_gate
-    CI->>TF: fmt -check && init -backend=false && validate
-    CI->>JS: Run tests/test-budget.js (pass & fail assertions)
-    alt INFRACOST_API_KEY configured
+    participant BG as check-budget.js
+    PR->>CI: Push / PR
+    CI->>CI: terraform fmt -check && validate
+    CI->>UT: Verify pass ($142.50) & fail ($750.00) cases
+    opt env.INFRACOST_API_KEY != ''
         CI->>IC: infracost breakdown --config-file infracost.yml --format json
-        IC-->>JS: infracost.json
-        JS->>JS: Compare totalMonthlyCost <= maxTotal && diff <= maxDiff
-        JS-->>CI: Exit 0 or Exit 1
+        IC-->>BG: infracost.json
+        BG-->>CI: Exit 0 (within cap) or Exit 1 (budget exceeded)
     end
 ```
-
-## 3. Pipeline Stage Specification
-| Stage | Tooling / Script | Failure / Gate Behavior |
-| :--- | :--- | :--- |
-| Stage 1 | Checkout & Setup Node/TF | Fails build immediately on non-zero exit code |
-| Stage 2 | TF fmt -check & validate | Fails build immediately on non-zero exit code |
-| Stage 3 | test-budget.js Unit Tests | Fails build immediately on non-zero exit code |
-| Stage 4 | check-budget.js Sample Check | Fails build immediately on non-zero exit code |
-| Stage 5 | Infracost CLI (if API Key) | Fails build immediately on non-zero exit code |
-
-## 4. Error Handling & Exit Codes
-- `0` — Validation / policy check / execution succeeded cleanly.
-- `1` — Configuration syntax error, missing required inputs, or policy threshold breach.
-- `2` — Drift or operational alert condition detected (where applicable, e.g., `terraform plan -detailed-exitcode` or failed job audit).
-
-## 5. Dual CI/CD Implementation Files
-- **GitHub Actions:** `.github/workflows/infracost.yml`
-- **Azure DevOps Pipelines:** `azure-pipelines.yml`
