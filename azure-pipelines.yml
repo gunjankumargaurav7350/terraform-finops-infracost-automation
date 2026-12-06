@@ -10,7 +10,7 @@ steps:
     inputs:
       versionSpec: '20.x'
   - script: |
-      terraform -chdir=terraform fmt -check
+      terraform -chdir=terraform fmt -check -recursive
       terraform -chdir=terraform init -backend=false
       terraform -chdir=terraform validate
       node tests/test-budget.js

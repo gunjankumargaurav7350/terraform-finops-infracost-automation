@@ -1,12 +1,20 @@
-# High-Level Design — Terraform FinOps with Infracost
+# High-Level Design — Terraform FinOps with Infracost Automation
 
-## Problem Statement
-Cloud cost overruns usually show up weeks after deployment when Azure Consumption Alerts fire. By estimating resource SKUs (`B1` vs `P1v3`, `LRS` vs `GRS`) plus usage-based drivers (storage GB, Log Analytics ingestion GB) during PR review, teams catch expensive changes while they are still one line in a `.tfvars` file.
+## Overview
+Shift-left monthly cost estimation across Parent-Child Terraform stacks (`dev` and `prod` maps) with automated PR budget delta gates.
 
-## Architecture Diagram
-![Architecture & Pipeline Flow](./architecture-pipeline-flow.svg)
+## Parent & Child Module Architecture
+The root `terraform/` directory acts strictly as the **Parent (Composition) Layer**, iterating over typed `map(object(...))` input variables using `for_each` to invoke focused **Child Modules** under `terraform/modules/`.
 
-## Key Design Decisions
-1. **Separate Usage File (`infracost-usage.yml`):** Pure HCL only prices fixed hourly SKUs; usage-based Azure meters like Storage capacity and Log Analytics ingestion default to `$0` unless modeled in `infracost-usage.yml`.
-2. **Environment Matrix (`infracost.yml`):** Evaluates both `env/dev.tfvars` and `env/prod.tfvars` from a single config file so dev changes do not silently break prod budgets.
-3. **Graceful Secret Handling in GitHub Actions:** `finops_gate` maps `INFRACOST_API_KEY` at the job `env:` level and gates CLI execution on `if: env.INFRACOST_API_KEY != ''`, allowing fork PRs and unauthenticated runs to still verify HCL and budget-script tests cleanly.
+```mermaid
+flowchart LR
+    P["Parent (terraform/) + env/*.tfvars"] -->|"for_each"| ASP["modules/app_service_plan"]
+    P -->|"for_each"| ST["modules/storage_account"]
+    P -->|"for_each"| VM["modules/linux_vm"]
+    P --> IC["Infracost Breakdown & check-budget.js"]
+```
+
+## Why Parent/Child Modules with `for_each` + `map`?
+1. **No Index-Shift Destruction:** Unlike `count`, removing a middle key from a `map(object(...))` only destroys that specific resource key without cascading replacements across sibling resources.
+2. **Clear Ownership Boundaries:** Child modules own single-domain Azure resources and validation constraints, while the Parent layer wires cross-module dependencies (e.g., passing `module.resource_groups[each.value.rg_key].name` or `module.networks[each.value.vnet_key].subnet_ids`).
+3. **Cross-Region VM Image Safety:** Where Linux VMs are provisioned, child module `modules/linux_vm` uses the verified multi-region Marketplace image `Canonical / 0001-com-ubuntu-server-jammy / 22_04-lts-gen2 / latest` on `Standard_D2s_v5`, ensuring availability across regions regardless of cost tier.

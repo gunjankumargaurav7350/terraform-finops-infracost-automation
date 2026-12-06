@@ -46,7 +46,7 @@ flowchart LR
 
 ```powershell
 # Validate Terraform and budget unit tests offline
-terraform -chdir=terraform fmt -check
+terraform -chdir=terraform fmt -check -recursive
 terraform -chdir=terraform init -backend=false
 terraform -chdir=terraform validate
 node tests/test-budget.js
@@ -55,6 +55,10 @@ node tests/test-budget.js
 infracost breakdown --config-file infracost.yml --format json --out-file infracost.json
 node scripts/check-budget.js infracost.json 500 100
 ```
+
+### Module Layout
+
+`terraform/` acts as the **Parent module**, wiring `map(object(...))` inputs via `for_each` to child modules under `terraform/modules/` (`app_service_plan`, `linux_vm`, `log_analytics`, `network`, `resource_group`, `storage_account`). Compute workloads under `modules/linux_vm` default to `Canonical / 0001-com-ubuntu-server-jammy / 22_04-lts-gen2 / latest` on `Standard_D2s_v5` for consistent multi-region image availability.
 
 ## Design Docs
 - [High-Level Design (HLD)](./docs/HLD.md)

@@ -24,7 +24,7 @@ jobs:
           terraform_version: '1.14.7'
       - name: Validate Terraform & Budget Guardrails
         run: |
-          terraform -chdir=terraform fmt -check
+          terraform -chdir=terraform fmt -check -recursive
           terraform -chdir=terraform init -backend=false
           terraform -chdir=terraform validate
           node tests/test-budget.js

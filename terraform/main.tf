@@ -6,51 +6,58 @@ locals {
   }
 }
 
-resource "azurerm_resource_group" "finops" {
-  name     = "rg-finops-${var.environment}"
-  location = var.location
+module "resource_groups" {
+  source   = "./modules/resource_group"
+  for_each = var.resource_groups
+
+  name     = "${each.key}-${var.environment}"
+  location = coalesce(each.value.location, var.location)
   tags     = local.tags
 }
 
-resource "azurerm_service_plan" "app" {
-  name                = "asp-finops-${var.environment}"
-  resource_group_name = azurerm_resource_group.finops.name
-  location            = azurerm_resource_group.finops.location
-  os_type             = "Linux"
-  sku_name            = var.app_service_sku
+module "app_service_plans" {
+  source   = "./modules/app_service_plan"
+  for_each = var.app_service_plans
+
+  name                = "${each.key}-${var.environment}"
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  location            = module.resource_groups[each.value.resource_group_key].location
+  sku_name            = each.value.sku_name
   tags                = local.tags
 }
 
-#checkov:skip=CKV_AZURE_59:Network default action Deny enforced
-#checkov:skip=CKV2_AZURE_1:Demo FinOps stack
-#checkov:skip=CKV2_AZURE_33:Demo FinOps stack
-#checkov:skip=CKV2_AZURE_40:Shared key disabled
-#checkov:skip=CKV2_AZURE_41:SAS unused
-resource "azurerm_storage_account" "app" {
-  name                            = "stfinops${var.environment}001"
-  resource_group_name             = azurerm_resource_group.finops.name
-  location                        = azurerm_resource_group.finops.location
-  account_tier                    = "Standard"
-  account_replication_type        = var.storage_replication
-  min_tls_version                 = "TLS1_2"
-  https_traffic_only_enabled      = true
-  public_network_access_enabled   = false
-  allow_nested_items_to_be_public = false
-  shared_access_key_enabled       = false
+module "storage_accounts" {
+  source   = "./modules/storage_account"
+  for_each = var.storage_accounts
 
-  network_rules {
-    default_action = "Deny"
-    bypass         = ["AzureServices"]
-  }
-
-  tags = local.tags
+  name                = "${each.key}${var.environment}"
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  location            = module.resource_groups[each.value.resource_group_key].location
+  replication_type    = each.value.replication_type
+  container_names     = ["finops-data"]
+  tags                = local.tags
 }
 
-resource "azurerm_log_analytics_workspace" "monitoring" {
-  name                = "law-finops-${var.environment}"
-  location            = azurerm_resource_group.finops.location
-  resource_group_name = azurerm_resource_group.finops.name
-  sku                 = "PerGB2018"
-  retention_in_days   = 30
+module "networks" {
+  source   = "./modules/network"
+  for_each = var.virtual_networks
+
+  vnet_name           = "${each.key}-${var.environment}"
+  location            = module.resource_groups[each.value.resource_group_key].location
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  address_space       = each.value.address_space
+  subnets             = each.value.subnets
+  tags                = local.tags
+}
+
+module "linux_vms" {
+  source   = "./modules/linux_vm"
+  for_each = var.virtual_machines
+
+  vm_name             = "${each.key}-${var.environment}"
+  location            = module.resource_groups[each.value.resource_group_key].location
+  resource_group_name = module.resource_groups[each.value.resource_group_key].name
+  subnet_id           = module.networks[each.value.vnet_key].subnet_ids[each.value.subnet_name]
+  size                = each.value.size
   tags                = local.tags
 }
